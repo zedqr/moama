@@ -1,0 +1,80 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Make Android project
+        run: |
+          mkdir -p app/src/main/assets app/src/main/java/ir/zedstudio/parvandeh app/src/main/res/mipmap-xxxhdpi
+          cp zed-detective.html app/src/main/assets/index.html
+          cp icon-512.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'ir.zedstudio.parvandeh'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'ir.zedstudio.parvandeh'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.VIBRATE"/>
+              <application android:label="پرونده محرمانه" android:icon="@mipmap/ic_launcher"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/ir/zedstudio/parvandeh/MainActivity.java <<'EOF'
+          package ir.zedstudio.parvandeh;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebView;
+
+          public class MainActivity extends Activity {
+              private WebView web;
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  web = new WebView(this);
+                  web.getSettings().setJavaScriptEnabled(true);
+                  web.getSettings().setDomStorageEnabled(true);
+                  web.setBackgroundColor(0xFF17110C);
+                  setContentView(web);
+                  web.loadUrl("file:///android_asset/index.html");
+              }
+              @Override public void onBackPressed() {
+                  web.evaluateJavascript("(function(){var d=document.getElementById('dlg');"
+                      + "if(d.open){d.close();return 1}"
+                      + "if(document.querySelector('.menu')&&document.querySelector('.stamp'))return 0;"
+                      + "home();return 1})()", v -> { if ("0".equals(v)) finish(); });
+              }
+          }
+          EOF
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parvandeh-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
