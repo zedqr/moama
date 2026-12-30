@@ -1,0 +1,206 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Make Android project
+        run: |
+          mkdir -p app/src/main/assets app/src/main/java/ir/zedstudio/parvandeh app/src/main/res/mipmap-xxxhdpi
+          cp zed-detective.html app/src/main/assets/index.html
+          cp icon-512.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          printf 'android.useAndroidX=true\nandroid.enableJetifier=true\norg.gradle.jvmargs=-Xmx3g\n' > gradle.properties
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' }
+          android {
+              namespace 'ir.zedstudio.parvandeh'
+              compileSdk 35
+              signingConfigs {
+                  release {
+                      storeFile rootProject.file('zed-release.jks')
+                      storePassword System.getenv('KS_PASS')
+                      keyAlias 'zed'
+                      keyPassword System.getenv('KS_PASS')
+                  }
+              }
+              buildTypes { release { signingConfig signingConfigs.release } }
+              lint { checkReleaseBuilds false }
+              defaultConfig {
+                  applicationId 'ir.zedstudio.parvandeh'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 4
+                  versionName '1.3'
+              }
+          }
+          dependencies { implementation 'ir.tapsell.plus:tapsell-plus-sdk-android:2.3.3' }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.VIBRATE"/>
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+              <application android:label="پرونده محرمانه" android:icon="@mipmap/ic_launcher"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/ir/zedstudio/parvandeh/MainActivity.java <<'EOF'
+          package ir.zedstudio.parvandeh;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Toast;
+          import android.view.View;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import ir.tapsell.plus.TapsellPlusBannerType;
+          import ir.tapsell.plus.AdRequestCallback;
+          import ir.tapsell.plus.AdShowListener;
+          import ir.tapsell.plus.TapsellPlus;
+          import ir.tapsell.plus.TapsellPlusInitListener;
+          import ir.tapsell.plus.model.AdNetworkError;
+          import ir.tapsell.plus.model.AdNetworks;
+          import ir.tapsell.plus.model.TapsellPlusAdModel;
+          import ir.tapsell.plus.model.TapsellPlusErrorModel;
+
+          public class MainActivity extends Activity {
+              private static final String APP_KEY = "iporglnmbkpinmlsrddpkdeopgjfkgpmkfpgfombinfarffejddtimjskmpsisqoaegegp";
+              private static final String ZONE_ID = "6b3522cdb6fe784353838bea";
+              private WebView web;
+              private boolean loading;
+              private static final String BANNER_ID = "6b3526e6b6fe784353838bee";
+              private FrameLayout banner;
+              private boolean bannerWanted, bannerLoading, bannerReady;
+
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  TapsellPlus.initialize(this, APP_KEY, new TapsellPlusInitListener() {
+                      @Override public void onInitializeSuccess(AdNetworks n) { runOnUiThread(() -> loadBanner()); }
+                      @Override public void onInitializeFailed(AdNetworks n, AdNetworkError e) { }
+                  });
+                  web = new WebView(this);
+                  web.getSettings().setJavaScriptEnabled(true);
+                  web.getSettings().setDomStorageEnabled(true);
+                  web.setBackgroundColor(0xFF17110C);
+                  web.addJavascriptInterface(this, "ZedNative");
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override public void onPageFinished(WebView v, String url) {
+                          v.evaluateJavascript("window.ZedAds={showRewarded:function(cb){window._zedReward=cb;ZedNative.show()}};"
+                          + "(function(){var a=document.getElementById('app');function f(){var t=(a.querySelector('header h2')||{}).textContent;"
+                          + "ZedNative.banner(!!(a.querySelector('.menu')&&a.querySelector('.stamp'))||t==='فهرست پرونده‌ها'||t==='فروشگاه سکه')}"
+                          + "new MutationObserver(f).observe(a,{childList:true,subtree:true});f()})()", null);
+                      }
+                  });
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setBackgroundColor(0xFF17110C);
+                  root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1f));
+                  banner = new FrameLayout(this);
+                  banner.setVisibility(View.GONE);
+                  root.addView(banner, new LinearLayout.LayoutParams(-1, -2));
+                  setContentView(root);
+                  web.loadUrl("file:///android_asset/index.html");
+              }
+
+              @JavascriptInterface public void banner(boolean wanted) {
+                  runOnUiThread(() -> {
+                      bannerWanted = wanted;
+                      banner.setVisibility(wanted ? View.VISIBLE : View.GONE);
+                      if (wanted) loadBanner();
+                  });
+              }
+
+              private void loadBanner() {
+                  if (!bannerWanted || bannerLoading || bannerReady) return;
+                  bannerLoading = true;
+                  TapsellPlus.requestStandardBannerAd(this, BANNER_ID, TapsellPlusBannerType.BANNER_320x50, new AdRequestCallback() {
+                      @Override public void response(TapsellPlusAdModel ad) {
+                          super.response(ad);
+                          bannerLoading = false;
+                          if (isFinishing()) return;
+                          bannerReady = true;
+                          TapsellPlus.showStandardBannerAd(MainActivity.this, ad.getResponseId(), banner, new AdShowListener() {
+                              @Override public void onError(TapsellPlusErrorModel e) {
+                                  super.onError(e);
+                                  bannerReady = false;
+                              }
+                          });
+                      }
+                      @Override public void error(String message) {
+                          bannerLoading = false;
+                      }
+                  });
+              }
+
+              @JavascriptInterface public void show() {
+                  runOnUiThread(() -> {
+                      if (loading) return;
+                      loading = true;
+                      toast("در حال دریافت تبلیغ…");
+                      TapsellPlus.requestRewardedVideoAd(this, ZONE_ID, new AdRequestCallback() {
+                          @Override public void response(TapsellPlusAdModel ad) {
+                              super.response(ad);
+                              loading = false;
+                              if (!isFinishing()) play(ad.getResponseId());
+                          }
+                          @Override public void error(String message) {
+                              loading = false;
+                              toast("تبلیغی در دسترس نیست. اینترنت را بررسی کنید.");
+                          }
+                      });
+                  });
+              }
+
+              private void play(String responseId) {
+                  TapsellPlus.showRewardedVideoAd(this, responseId, new AdShowListener() {
+                      @Override public void onRewarded(TapsellPlusAdModel ad) {
+                          super.onRewarded(ad);
+                          runOnUiThread(() -> web.evaluateJavascript(
+                              "if(window._zedReward){window._zedReward();window._zedReward=null}", null));
+                      }
+                      @Override public void onError(TapsellPlusErrorModel e) {
+                          super.onError(e);
+                          toast("نمایش تبلیغ ناموفق بود.");
+                      }
+                  });
+              }
+
+              private void toast(String t) {
+                  runOnUiThread(() -> Toast.makeText(this, t, Toast.LENGTH_SHORT).show());
+              }
+
+              @Override public void onBackPressed() {
+                  web.evaluateJavascript("(function(){var d=document.getElementById('dlg');"
+                      + "if(d.open){d.close();return 1}"
+                      + "if(document.querySelector('.menu')&&document.querySelector('.stamp'))return 0;"
+                      + "home();return 1})()", v -> { if ("0".equals(v)) finish(); });
+              }
+          }
+          EOF
+      - run: gradle assembleRelease --no-daemon
+        env:
+          KS_PASS: ${{ secrets.KS_PASS }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parvandeh-apk
+          path: app/build/outputs/apk/release/app-release.apk
